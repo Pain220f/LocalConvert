@@ -38,4 +38,16 @@ enum PanelService {
         panel.allowsMultipleSelection = false
         return panel.runModal() == .OK ? panel.url : nil
     }
+
+    static func chooseMetadataFile(allowedTypes: [UTType]) -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = "Inspect Metadata"
+        panel.message = "Choose an image, PDF, Word, or document file to inspect its metadata on-device."
+        panel.prompt = "Inspect"
+        panel.allowsMultipleSelection = false
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = allowedTypes
+        return panel.runModal() == .OK ? panel.url : nil
+    }
 }

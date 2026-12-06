@@ -25,6 +25,12 @@ enum SafetyLimits {
     static let maxVideoSide = 16_384
     /// Largest byte limit a user can enter (1 PB); keeps Double → Int64 conversions safe.
     static let maxTargetBytes: Int64 = 1_000_000_000_000_000
+    /// Largest document file inspected for rich text / Office metadata.
+    static let maxDocumentInspectionBytes: Int64 = 200 * 1024 * 1024
+    /// Largest uncompressed XML/plist entry extracted from a ZIP-based document or PDF XMP stream.
+    static let maxMetadataPayloadBytes = 2 * 1024 * 1024
+    /// Upper bound on ZIP central-directory entries scanned when locating document metadata XML.
+    static let maxZipEntries = 10_000
 
     /// Validates frame `index`'s declared dimensions without decoding pixels.
     static func checkImage(_ source: CGImageSource, at index: Int, url: URL) throws {

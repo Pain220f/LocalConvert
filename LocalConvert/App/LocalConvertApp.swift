@@ -5,18 +5,33 @@ import SwiftUI
 struct LocalConvertApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var queue = ConversionQueueManager()
+    @State private var metadataModel = MetadataWorkspaceModel()
+    @State private var section: AppSection = .convert
 
     var body: some Scene {
         Window("LocalConvert", id: "main") {
-            ContentView(queue: queue)
+            ContentView(queue: queue, metadataModel: metadataModel, section: $section)
                 .frame(minWidth: 860, minHeight: 520)
         }
         .defaultSize(width: 1100, height: 680)
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Add Files…") { queue.addFromOpenPanel() }
-                    .keyboardShortcut("o")
+                Button(section == .metadata ? "Inspect File Metadata…" : "Add Files…") {
+                    if section == .metadata {
+                        metadataModel.chooseFile()
+                    } else {
+                        queue.addFromOpenPanel()
+                    }
+                }
+                .keyboardShortcut("o")
+            }
+            CommandGroup(after: .toolbar) {
+                Button("Convert & Compress") { section = .convert }
+                    .keyboardShortcut("1", modifiers: .command)
+                Button("Metadata Inspector") { section = .metadata }
+                    .keyboardShortcut("2", modifiers: .command)
+                Divider()
             }
             CommandMenu("Convert") {
                 Button("Convert All") { queue.convertAll() }
