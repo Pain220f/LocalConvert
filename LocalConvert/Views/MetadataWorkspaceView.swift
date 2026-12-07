@@ -3,16 +3,34 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Holds the active file and read-only metadata report for the dedicated Metadata section.
+/// Holds the active file, read-only metadata report, and backup/restore state for the Metadata section.
 @MainActor
 @Observable
 final class MetadataWorkspaceModel {
+    struct Feedback: Equatable {
+        let isError: Bool
+        let message: String
+        var inspectURL: URL? = nil
+    }
+
     private(set) var report: MetadataReport?
     private(set) var isLoading = false
+    private(set) var isSavingBackup = false
+    private(set) var isStripping = false
+    /// Optional toggle: include the file's original filesystem Creation Date in `.lcmeta` backups.
+    var includeFileCreationDate = true
+    /// Remembered in-session so restoring onto an edited file takes one click.
+    private(set) var lastSavedBackup: (backup: MetadataBackup, url: URL)?
+    var feedback: Feedback?
     var selectedCategory: MetadataCategory?
     var searchText = ""
 
     private var loadTask: Task<Void, Never>?
+
+    var canBackupAndRestore: Bool {
+        guard let report else { return false }
+        return MetadataVaultService.backupKind(for: report.url, type: report.contentType) != nil
+    }
 
     func chooseFile() {
         guard let url = PanelService.chooseMetadataFile(allowedTypes: MetadataReaderService.supportedOpenTypes) else { return }
@@ -22,6 +40,7 @@ final class MetadataWorkspaceModel {
     func inspect(_ url: URL) {
         loadTask?.cancel()
         isLoading = true
+        feedback = nil
         selectedCategory = nil
         searchText = ""
         loadTask = Task {
@@ -32,20 +51,78 @@ final class MetadataWorkspaceModel {
         }
     }
 
+    func saveBackup() {
+        guard let report else { return }
+        let baseName = report.url.deletingPathExtension().lastPathComponent
+        guard let destination = PanelService.saveMetadataBackup(suggestedName: "\(baseName).\(MetadataBackup.fileExtension)") else {
+            return
+        }
+        isSavingBackup = true
+        feedback = nil
+        let sourceURL = report.url
+        let includeDates = includeFileCreationDate
+        Task {
+            do {
+                let backup = try await MetadataVaultService.capture(from: sourceURL, includeFileDates: includeDates)
+                try MetadataVaultService.save(backup, to: destination)
+                lastSavedBackup = (backup, destination)
+                let dateNote = backup.fileCreationDate != nil ? " (including Creation Date)" : ""
+                feedback = Feedback(
+                    isError: false,
+                    message: "Saved metadata backup to “\(destination.lastPathComponent)”\(dateNote). Edit your file externally, then drop it here and click Restore Metadata."
+                )
+            } catch {
+                feedback = Feedback(isError: true, message: error.localizedDescription)
+            }
+            isSavingBackup = false
+        }
+    }
+
+    func stripMetadataLosslessly() {
+        guard let report else { return }
+        let baseName = report.url.deletingPathExtension().lastPathComponent
+        let ext = report.url.pathExtension
+        let suggested = ext.isEmpty ? "\(baseName)-clean" : "\(baseName)-clean.\(ext)"
+        guard let destination = PanelService.saveDestination(
+            suggestedName: suggested,
+            contentType: report.contentType
+        ) else { return }
+
+        isStripping = true
+        feedback = nil
+        let sourceURL = report.url
+        Task {
+            do {
+                let result = try await MetadataVaultService.stripMetadata(from: sourceURL, to: destination)
+                let verificationSuffix = result.verification == .pixelIdentical ? " · Pixel-identical" : ""
+                feedback = Feedback(
+                    isError: false,
+                    message: "Metadata stripped (\(result.fidelity.label)\(verificationSuffix) — zero compression) and saved to “\(result.outputURL.lastPathComponent)”.",
+                    inspectURL: result.outputURL
+                )
+            } catch {
+                feedback = Feedback(isError: true, message: error.localizedDescription)
+            }
+            isStripping = false
+        }
+    }
+
     func clear() {
         loadTask?.cancel()
         report = nil
         isLoading = false
+        feedback = nil
         selectedCategory = nil
         searchText = ""
     }
 }
 
-/// Dedicated, minimalist section for clearly viewing file metadata (read-only V1).
+/// Dedicated, minimalist section for viewing, backing up, and restoring exact file metadata.
 struct MetadataWorkspaceView: View {
     @Bindable var model: MetadataWorkspaceModel
     @State private var isDropTargeted = false
     @State private var copiedAll = false
+    @State private var showRestoreSheet = false
 
     var body: some View {
         Group {
@@ -77,6 +154,17 @@ struct MetadataWorkspaceView: View {
             model.inspect(first)
             return true
         } isTargeted: { isDropTargeted = $0 }
+        .sheet(isPresented: $showRestoreSheet) {
+            if let report = model.report {
+                MetadataRestoreSheetView(
+                    targetReport: report,
+                    lastSavedBackup: model.lastSavedBackup,
+                    onRestoredFile: { restoredURL in
+                        model.inspect(restoredURL)
+                    }
+                )
+            }
+        }
     }
 
     // MARK: - Empty state
@@ -116,6 +204,14 @@ struct MetadataWorkspaceView: View {
         return VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 headerCard(report)
+
+                if model.canBackupAndRestore {
+                    vaultActionBar(report)
+                }
+
+                if let feedback = model.feedback {
+                    feedbackBanner(feedback)
+                }
 
                 if !report.privacyEntries.isEmpty {
                     privacyBanner(count: report.privacyEntries.count)
@@ -212,6 +308,69 @@ struct MetadataWorkspaceView: View {
         .padding(14)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.06)))
+    }
+
+    private func vaultActionBar(_ report: MetadataReport) -> some View {
+        HStack(spacing: 10) {
+            Button { model.saveBackup() } label: {
+                Label(model.isSavingBackup ? "Saving…" : "Save Backup…", systemImage: "square.and.arrow.down")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.isSavingBackup || model.isStripping)
+            .help("Save this file's exact metadata to a separate .lcmeta file so you can restore it after editing")
+
+            Button { model.stripMetadataLosslessly() } label: {
+                Label(model.isStripping ? "Stripping…" : "Strip Metadata…", systemImage: "location.slash")
+            }
+            .buttonStyle(.bordered)
+            .disabled(model.isSavingBackup || model.isStripping)
+            .help("Remove identifying metadata without compressing or losing any quality")
+
+            Button { showRestoreSheet = true } label: {
+                Label("Restore Metadata…", systemImage: "arrow.uturn.backward.circle")
+            }
+            .buttonStyle(.bordered)
+            .disabled(model.isSavingBackup || model.isStripping)
+            .help("Restore a previously saved .lcmeta backup onto this file")
+
+            Spacer()
+
+            Toggle("Include Creation Date", isOn: $model.includeFileCreationDate)
+                .toggleStyle(.checkbox)
+                .font(.callout)
+                .help("Also record this file's original filesystem Creation Date inside the .lcmeta backup")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.06)))
+    }
+
+    private func feedbackBanner(_ feedback: MetadataWorkspaceModel.Feedback) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: feedback.isError ? "xmark.octagon.fill" : "checkmark.circle.fill")
+                .foregroundStyle(feedback.isError ? .red : .green)
+            Text(feedback.message)
+                .font(.callout)
+            Spacer()
+            if let inspectURL = feedback.inspectURL {
+                Button("Inspect Cleaned File") {
+                    model.inspect(inspectURL)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            Button { model.feedback = nil } label: {
+                Image(systemName: "xmark")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background((feedback.isError ? Color.red : Color.green).opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder((feedback.isError ? Color.red : Color.green).opacity(0.25)))
     }
 
     private func privacyBanner(count: Int) -> some View {

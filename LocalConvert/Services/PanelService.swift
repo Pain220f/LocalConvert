@@ -50,4 +50,27 @@ enum PanelService {
         panel.allowedContentTypes = allowedTypes
         return panel.runModal() == .OK ? panel.url : nil
     }
+
+    static func saveMetadataBackup(suggestedName: String) -> URL? {
+        let panel = NSSavePanel()
+        panel.title = "Save Metadata Backup"
+        panel.message = "Choose a separate location to save the exact metadata snapshot (.lcmeta)."
+        panel.nameFieldStringValue = suggestedName
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.allowedContentTypes = [MetadataBackup.contentType, .json]
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    static func chooseMetadataBackup() -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Metadata Backup"
+        panel.message = "Select a previously saved .lcmeta backup file to restore onto this file."
+        panel.prompt = "Choose Backup"
+        panel.allowsMultipleSelection = false
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [MetadataBackup.contentType, .json]
+        return panel.runModal() == .OK ? panel.url : nil
+    }
 }

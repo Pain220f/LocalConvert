@@ -31,6 +31,8 @@ enum SafetyLimits {
     static let maxMetadataPayloadBytes = 2 * 1024 * 1024
     /// Upper bound on ZIP central-directory entries scanned when locating document metadata XML.
     static let maxZipEntries = 10_000
+    /// Largest `.lcmeta` backup file loaded into memory.
+    static let maxMetadataBackupBytes: Int64 = 16 * 1024 * 1024
 
     /// Validates frame `index`'s declared dimensions without decoding pixels.
     static func checkImage(_ source: CGImageSource, at index: Int, url: URL) throws {

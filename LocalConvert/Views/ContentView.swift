@@ -268,7 +268,7 @@ private struct StatusBar: View {
                         .help(totals.formattedExactDelta)
                 }
             } else {
-                Text("Read-only inspection · files are never modified")
+                Text("Inspect, back up (.lcmeta), and restore exact metadata locally")
                     .foregroundStyle(.secondary)
             }
         }
